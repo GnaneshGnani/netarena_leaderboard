@@ -48,6 +48,35 @@ def fetch_agent_info(agentbeats_id: str) -> dict:
         sys.exit(1)
 
 
+def raw_github_url(url: str) -> str:
+    if "github.com/" not in url or "/blob/" not in url:
+        return url
+    suffix = url.split("github.com/", 1)[1]
+    parts = suffix.split("/")
+    if len(parts) < 5 or parts[2] != "blob":
+        return url
+    owner, repo, _, ref = parts[:4]
+    path = "/".join(parts[4:])
+    return f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{path}"
+
+
+def fetch_amber_manifest_image(url: Any) -> Any:
+    if not url:
+        return None
+    manifest_url = raw_github_url(url)
+    try:
+        response = requests.get(manifest_url, timeout=30)
+        response.raise_for_status()
+    except requests.exceptions.RequestException as e:
+        print(f"Error: Failed to fetch Amber manifest {url}: {e}")
+        sys.exit(1)
+
+    match = re.search(r'(?m)^\s*image\s*:\s*["\']([^"\']+)["\']', response.text)
+    if match:
+        return match.group(1)
+    return None
+
+
 COMPOSE_PATH = "docker-compose.yml"
 A2A_SCENARIO_PATH = "a2a-scenario.toml"
 ENV_PATH = ".env.example"
@@ -132,7 +161,10 @@ def resolve_image(agent: dict, name: str) -> None:
         print(f"Using {name} image: {agent['image']}")
     elif has_id:
         info = fetch_agent_info(agent["agentbeats_id"])
-        agent["image"] = info["docker_image"]
+        agent["image"] = info.get("docker_image") or fetch_amber_manifest_image(info.get("amber_manifest_url"))
+        if not agent["image"]:
+            print(f"Error: Agent {agent['agentbeats_id']} does not expose a docker image or Amber image")
+            sys.exit(1)
         print(f"Resolved {name} image: {agent['image']}")
     else:
         print(f"Error: {name} must have either 'image' or 'agentbeats_id' field")
